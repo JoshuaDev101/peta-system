@@ -226,41 +226,42 @@ public class Main {
     // ---------- 2. CREATE ORDER ----------
     private static void createOrder(Connection conn) throws SQLException {
         header("CREATE ORDER");
-        if (!viewMenu(conn)) return;
 
         List<CartItem> cart = new ArrayList<>();
-        double subtotal = 0;
 
-        // 1) add items to the cart
-        while (true) {
-            int id = readInt("  Enter menu ID to order (0 to finish): ");
-            if (id == 0) break;
+        // 1) build the cart: add / change quantity / remove
+        int action;
+        do {
+            if (!cart.isEmpty()) showCart(cart);
+            System.out.println();
+            option(1, "Add item");
+            option(2, "Change quantity");
+            option(3, "Remove item");
+            option(0, "Finish order");
+            action = readInt("  Select a number: ");
 
-            try (PreparedStatement ps = conn.prepareStatement("SELECT name, price FROM menu WHERE id = ?")) {
-                ps.setInt(1, id);
-                try (ResultSet rs = ps.executeQuery()) {
-                    if (!rs.next()) {
-                        error("Menu ID not found.");
-                        continue;
-                    }
-                    String name = rs.getString("name");
-                    double price = rs.getDouble("price");
-                    int qty = readInt("  Quantity for " + name + ": ");
-                    if (qty <= 0) {
-                        error("Quantity must be at least 1.");
-                        continue;
-                    }
-                    cart.add(new CartItem(name, price, qty));
-                    subtotal += price * qty;
-                    success("Added " + qty + " x " + name);
-                }
+            switch (action) {
+                case 1:
+                    addToCart(conn, cart);
+                    break;
+                case 2:
+                    changeQuantity(cart);
+                    break;
+                case 3:
+                    removeFromCart(cart);
+                    break;
+                case 0:
+                    break;
+                default:
+                    error("Invalid option. Try again.");
             }
-        }
+        } while (action != 0);
 
         if (cart.isEmpty()) {
             info("No items ordered. Order cancelled.");
             return;
         }
+        double subtotal = cartTotal(cart);
 
         // 2) discount (Senior Citizen / PWD = 20%)
         System.out.print("\n  Senior Citizen / PWD? 20% discount (y/n): ");
@@ -325,6 +326,98 @@ public class Main {
         } finally {
             conn.setAutoCommit(true);
         }
+    }
+
+    // ---------- CART HELPERS ----------
+    private static void addToCart(Connection conn, List<CartItem> cart) throws SQLException {
+        if (!viewMenu(conn)) return;
+
+        int id = readInt("  Enter menu ID to order (0 to cancel): ");
+        if (id == 0) return;
+
+        try (PreparedStatement ps = conn.prepareStatement("SELECT name, price FROM menu WHERE id = ?")) {
+            ps.setInt(1, id);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) {
+                    error("Menu ID not found.");
+                    return;
+                }
+                String name = rs.getString("name");
+                double price = rs.getDouble("price");
+                int qty = readInt("  Quantity for " + name + ": ");
+                if (qty <= 0) {
+                    error("Quantity must be at least 1.");
+                    return;
+                }
+
+                // same item already in the cart? just add to its quantity
+                for (CartItem item : cart) {
+                    if (item.name.equals(name)) {
+                        item.qty += qty;
+                        success(name + " is now x" + item.qty);
+                        return;
+                    }
+                }
+                cart.add(new CartItem(name, price, qty));
+                success("Added " + qty + " x " + name);
+            }
+        }
+    }
+
+    private static void changeQuantity(List<CartItem> cart) {
+        if (cart.isEmpty()) {
+            info("Your cart is empty.");
+            return;
+        }
+        int n = readInt("  Enter item # to change: ");
+        if (n < 1 || n > cart.size()) {
+            error("Item # not found.");
+            return;
+        }
+        int qty = readInt("  New quantity: ");
+        if (qty <= 0) {
+            error("Quantity must be at least 1. Use 'Remove item' to delete it.");
+            return;
+        }
+        CartItem item = cart.get(n - 1);
+        item.qty = qty;
+        success(item.name + " is now x" + qty);
+    }
+
+    private static void removeFromCart(List<CartItem> cart) {
+        if (cart.isEmpty()) {
+            info("Your cart is empty.");
+            return;
+        }
+        int n = readInt("  Enter item # to remove: ");
+        if (n < 1 || n > cart.size()) {
+            error("Item # not found.");
+            return;
+        }
+        CartItem removed = cart.remove(n - 1);
+        success(removed.name + " removed.");
+    }
+
+    private static void showCart(List<CartItem> cart) {
+        header("YOUR CART");
+        System.out.printf("  %-3s %-4s %-20s %8s %9s%n", "#", "QTY", "ITEM", "PRICE", "AMOUNT");
+        thin();
+        int i = 1;
+        for (CartItem item : cart) {
+            System.out.printf("  %-3d %-4d %-20s %8s %9s%n",
+                    i++, item.qty, cut(item.name, 20), money(item.price), money(item.price * item.qty));
+        }
+        thin();
+        System.out.printf("  %-33s %9s%n", "SUBTOTAL (PHP)", money(cartTotal(cart)));
+        line();
+    }
+
+    private static double cartTotal(List<CartItem> cart) {
+        double sum = 0;
+        for (CartItem item : cart) {
+            sum += item.price * item.qty;
+        }
+        return sum;
     }
 
     // ---------- 3. RECOMMENDED FOOD ----------
